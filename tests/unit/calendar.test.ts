@@ -14,6 +14,7 @@ import {
   weekRangeLabel,
 } from "@/lib/date";
 import { ms } from "@/lib/i18n/ms";
+import { setSession } from "@/lib/session";
 
 const MYT = 8 * 3_600_000;
 const DAY = 86_400_000;
@@ -66,6 +67,35 @@ describe("school calendar - one definition, used everywhere", () => {
     for (let i = 1; i < days.length; i++) {
       const prev = Date.parse(`${days[i - 1]}T12:00:00+08:00`);
       expect(Date.parse(`${days[i]}T12:00:00+08:00`)).toBe(prev + DAY);
+    }
+  });
+});
+
+describe("each school session restarts at week 1", () => {
+  it("starts 2027/2028 on Monday 4 January 2027", () => {
+    expect(weekMondayIso(1, [], "2027/2028")).toBe("2027-01-04");
+    expect(currentWeek(mytDate(2027, 1, 4), [], "2027/2028")).toBe(1);
+    expect(weekOfIso("2027-01-04", [], "2027/2028")).toBe(1);
+  });
+
+  it("keeps every week of the later session between 1 and 52", () => {
+    for (let w = 1; w <= 52; w++) {
+      const monday = weekMondayIso(w, [], "2027/2028");
+      expect(weekOfIso(monday, [], "2027/2028"), `week ${w}`).toBe(w);
+    }
+    expect(weekOfIso("2027-10-18", [], "2027/2028")).toBeLessThanOrEqual(52);
+    const deadline = weekDeadline(1, [], "2027/2028");
+    expect(toIso(deadline)).toBe("2027-01-08");
+  });
+
+  it("follows the current session store when none is passed explicitly", () => {
+    setSession("2027/2028");
+    try {
+      expect(weekMondayIso(1)).toBe("2027-01-04");
+      expect(weekOfIso("2027-10-18")).toBe(currentWeek(mytDate(2027, 10, 18)));
+      expect(currentWeek(mytDate(2027, 10, 18))).toBeLessThanOrEqual(52);
+    } finally {
+      setSession(SESSION);
     }
   });
 });

@@ -118,7 +118,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   let range: { monday: string; sunday: string } | null = null;
   if (week !== null) {
     const anchors = await loadCalendarAnchors(schoolId);
-    const monday = weekMondayIso(week, anchors);
+    const monday = weekMondayIso(week, anchors, session);
     // Sunday closes the week: a school week runs Monday to Sunday, so every
     // calendar day belongs to exactly one browsable range. Pure calendar
     // arithmetic on a UTC-midnight date token — no timezone involved.

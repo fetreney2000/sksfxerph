@@ -2,6 +2,13 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mintSession, SESSION_COOKIE } from "@/lib/server/auth/token";
 
+// The session cookie cannot be minted without the secret once Supabase counts
+// as configured - the same gate every other route test trips over.
+vi.hoisted(() => {
+  process.env.SESSION_SECRET =
+    process.env.SESSION_SECRET ?? "unit-test-secret-0123456789abcdef0123456789abcdef";
+});
+
 /**
  * /api/admin/calendar - who may declare which week a date range is.
  *
@@ -19,6 +26,8 @@ const SCHOOL_ID = "99999999-9999-4999-8999-999999999999";
 const state = vi.hoisted(() => ({
   /** Who is signing in. The route's whole answer turns on this. */
   role: "guru_biasa" as string,
+  /** The school session the route should treat as current. */
+  session: "2026/2027",
   rpcCalls: [] as { name: string; args: Record<string, unknown> }[],
 }));
 
@@ -49,7 +58,7 @@ vi.mock("@/lib/server/db", () => ({
           : table === "school_member"
             ? { school_id: SCHOOL_ID }
             : table === "school_setting"
-              ? { current_session: "2026/2027" }
+              ? { current_session: state.session }
               : [];
 
       const chain: Record<string, unknown> = {};
@@ -98,6 +107,7 @@ function deleteRequest(weekNo: string): NextRequest {
 
 beforeEach(() => {
   state.role = "guru_biasa";
+  state.session = "2026/2027";
   state.rpcCalls.length = 0;
 });
 
@@ -196,6 +206,35 @@ describe("PATCH /api/admin/calendar", () => {
 
     expect(res.status).toBe(422);
     expect((await res.json()).error).toContain("Minggu 4");
+    expect(state.rpcCalls).toEqual([]);
+  });
+
+  it("restarts the grid at week 1 for a later session", async () => {
+    state.session = "2027/2028";
+    const res = await PATCH(
+      patch({ weekNo: 1, startDate: "2027-01-04", endDate: "2027-01-08" }),
+    );
+
+    expect(res.status).toBe(200);
+    expect(state.rpcCalls[0]).toMatchObject({
+      name: "admin_set_calendar_week",
+      args: {
+        p_session: "2027/2028",
+        p_week_no: 1,
+        p_start_date: "2027-01-04",
+        p_end_date: "2027-01-08",
+      },
+    });
+  });
+
+  it("checks a later session against its own grid, not 2026", async () => {
+    state.session = "2027/2028";
+    const res = await PATCH(
+      patch({ weekNo: 1, startDate: "2027-01-11", endDate: "2027-01-15" }),
+    );
+
+    expect(res.status).toBe(422);
+    expect(((await res.json()) as { error: string }).error).toContain("Minggu 2");
     expect(state.rpcCalls).toEqual([]);
   });
 

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CalendarTab } from "@/components/admin/calendar-tab";
 import { currentWeek, setCalendarAnchors } from "@/lib/config";
 import { schoolDays } from "@/lib/date";
+import { DEFAULT_SESSION, setSession } from "@/lib/session";
 
 /**
  * Kalendar minggu, rendered.
@@ -73,6 +74,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   calls.length = 0;
   setCalendarAnchors([]);
+  setSession(DEFAULT_SESSION);
 });
 
 async function mount() {
@@ -161,6 +163,46 @@ describe("kalendar minggu", () => {
     await waitFor(() => expect(calls.some((c) => c.method === "DELETE")).toBe(true));
     const call = calls.find((c) => c.method === "DELETE") as Call;
     expect(call.url).toContain(`weekNo=${WEEK}`);
+  });
+
+  it("lets a later session declare week 1 on its own January start", async () => {
+    setSession("2027/2028");
+    setCalendarAnchors([]);
+    vi.stubGlobal("fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const method = (init?.method ?? "GET").toUpperCase();
+      const body = typeof init?.body === "string" ? init.body : "";
+      calls.push({ url: "/api/admin/calendar", method, body });
+      return new Response(
+        JSON.stringify(method === "GET" ? { anchors: [], session: "2027/2028" } : { ok: true }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    });
+
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } })}
+      >
+        <CalendarTab />
+      </QueryClientProvider>,
+    );
+    await waitFor(() => expect(screen.getByText("0 minggu ditetapkan")).toBeTruthy());
+
+    fireEvent.change(screen.getByLabelText(/Tarikh mula/), {
+      target: { value: "2027-01-04" },
+    });
+    fireEvent.change(screen.getByLabelText(/Nombor minggu/), {
+      target: { value: "1" },
+    });
+    expect(screen.queryByText(/sudah dikira sebagai Minggu/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Tetapkan minggu/ }));
+
+    await waitFor(() => expect(patchCalls()).toHaveLength(1));
+    const body = JSON.parse((patchCalls()[0] as Call).body) as Record<string, unknown>;
+    expect(body).toMatchObject({
+      weekNo: 1,
+      startDate: "2027-01-04",
+      endDate: "2027-01-08",
+    });
   });
 
   it("previews the weeks a declaration will renumber before it saves", async () => {

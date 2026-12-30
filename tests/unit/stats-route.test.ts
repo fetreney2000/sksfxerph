@@ -2,6 +2,13 @@ import { NextRequest } from "next/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mintSession, SESSION_COOKIE } from "@/lib/server/auth/token";
 
+// The session cookie cannot be minted without the secret once Supabase counts
+// as configured - the same gate every other route test trips over.
+vi.hoisted(() => {
+  process.env.SESSION_SECRET =
+    process.env.SESSION_SECRET ?? "unit-test-secret-0123456789abcdef0123456789abcdef";
+});
+
 /**
  * GET /api/stats, and who may ask for it.
  *

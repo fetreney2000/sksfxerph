@@ -104,28 +104,6 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
     );
   }
 
-  // A declaration may push numbering *forward*, never pull it back - and this
-  // is the one the SQL cannot do: the grid it would have to compare against is
-  // `TERM_START` in lib/config.ts, a TypeScript constant the database has never
-  // heard of. Without it the neighbour checks below have nothing to bite on for
-  // the *first* row, and declaring 6 April to be week 1 leaves week 2 meaning
-  // 13 April (the anchor) while a Tuesday in March still resolves to week 2 on
-  // the grid - one number, two different weeks, and a plan whose `plan_date`
-  // falls outside its own `schoolDays(week)`.
-  //
-  // Server-side, the store is empty, so `weekOfIso` is exactly the grid's
-  // answer - which is what it must be here; the loaded calendar would be the
-  // thing being checked against.
-  const gridWeek = weekOfIso(parsed.data.startDate);
-  if (parsed.data.weekNo < gridWeek) {
-    return NextResponse.json(
-      {
-        error: `Tarikh itu sudah dikira sebagai Minggu ${gridWeek}. Nombor minggu mesti ${gridWeek} atau lebih.`,
-      },
-      { status: 422 },
-    );
-  }
-
   const { data: setting } = await gate.db
     .from("school_setting")
     .select("current_session")
@@ -134,6 +112,29 @@ export async function PATCH(request: NextRequest): Promise<NextResponse> {
   const session = (setting as { current_session: string } | null)?.current_session;
   if (!session) {
     return NextResponse.json({ error: "Sesi sekolah tidak ditetapkan." }, { status: 409 });
+  }
+
+  // A declaration may push numbering *forward*, never pull it back - and this
+  // is the one the SQL cannot do: the grid it would have to compare against is
+  // the session term start in lib/config.ts, something the database has never
+  // heard of. Without it the neighbour checks below have nothing to bite on for
+  // the *first* row, and declaring 6 April to be week 1 leaves week 2 meaning
+  // 13 April (the anchor) while a Tuesday in March still resolves to week 2 on
+  // the grid - one number, two different weeks, and a plan whose `plan_date`
+  // falls outside its own `schoolDays(week)`.
+  //
+  // Server-side, the store is empty, so `weekOfIso` is exactly the grid's
+  // answer - which is what it must be here; the loaded calendar would be the
+  // thing being checked against. The session is passed explicitly because the
+  // grid restarts at week 1 in each school year.
+  const gridWeek = weekOfIso(parsed.data.startDate, [], session);
+  if (parsed.data.weekNo < gridWeek) {
+    return NextResponse.json(
+      {
+        error: `Tarikh itu sudah dikira sebagai Minggu ${gridWeek}. Nombor minggu mesti ${gridWeek} atau lebih.`,
+      },
+      { status: 422 },
+    );
   }
 
   const { error } = await gate.db.rpc("admin_set_calendar_week", {

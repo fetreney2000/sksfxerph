@@ -30,6 +30,7 @@ import {
 import { longDate, weekRangeLabel } from "@/lib/date";
 import { useAdminSave } from "@/lib/hooks/use-admin-save";
 import { useCurrentWeek } from "@/lib/hooks/use-calendar";
+import { useSession } from "@/lib/hooks/use-session";
 
 /**
  * Tab - which week a date range is.
@@ -89,9 +90,12 @@ export function CalendarTab() {
   // Subscribed, not read once: the weeks on screen are the app's own numbering,
   // so they have to move the moment a declaration lands anywhere.
   const weekNow = useCurrentWeek();
+  // The rows are per-session, so the cache key has to be too: after a rollover
+  // the previous session's list must not be shown under the new year's grid.
+  const activeSession = useSession();
 
   const calendar = useQuery({
-    queryKey: ["admin-calendar"],
+    queryKey: ["admin-calendar", activeSession],
     queryFn: getAdminCalendar,
     retry: false,
   });

@@ -58,7 +58,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   // a bare `currentWeek()` would be the term-start grid's answer and the roster
   // would describe a week the dashboard has stopped calling the current one.
   const anchors = await loadCalendarAnchors(schoolId);
-  const range = parseRange(request, currentWeek(new Date(), anchors));
+  const range = parseRange(request, currentWeek(new Date(), anchors, session));
 
   const { data, error } = await adminDb(gate.user.id).rpc("pantau_teachers", {
     p_school: schoolId,

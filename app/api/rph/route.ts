@@ -201,7 +201,7 @@ export async function POST(request: NextRequest): Promise<NextResponse> {
   // independently let a plan be filed under one week while its date said
   // another, which quietly moves it in the compliance figures.
   const anchors = await loadCalendarAnchors(schoolId);
-  if (weekOfIso(d.planDate, anchors) !== d.weekNo) {
+  if (weekOfIso(d.planDate, anchors, session) !== d.weekNo) {
     return NextResponse.json(
       { error: "Tarikh tidak sepadan dengan minggu yang dipilih." },
       { status: 422 },

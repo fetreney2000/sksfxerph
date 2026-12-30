@@ -8,7 +8,7 @@ import { completeness, normalisePayload, rphPayloadSchema } from "@/lib/schemas/
 import { requireDbUser, requirePermission, schoolIdFor } from "@/lib/server/auth/guard";
 import { loadCalendarAnchors } from "@/lib/server/calendar";
 import { dbFailureMessage, toClientError } from "@/lib/server/http/errors";
-import { currentSession } from "@/lib/session";
+import { resolveSession } from "@/lib/server/session";
 
 /**
  * DELETE /api/rph/[id] — take a plan out of the archive.
@@ -417,14 +417,15 @@ export async function PATCH(
     // Week numbers belong to the session's calendar. Moving a historical plan
     // would compare it against this year's anchors and could silently file it
     // somewhere else; leave its slot alone.
-    if (current.session !== currentSession()) {
+    const session = await resolveSession(gate.user.id);
+    if (current.session !== session) {
       return NextResponse.json(
         { error: "RPH sesi lama tidak boleh dipindahkan ke minggu lain." },
         { status: 422 },
       );
     }
     const anchors = await loadCalendarAnchors(schoolId);
-    if (weekOfIso(effDate, anchors) !== effWeek) {
+    if (weekOfIso(effDate, anchors, session) !== effWeek) {
       return NextResponse.json(
         { error: "Tarikh tidak sepadan dengan minggu yang dipilih." },
         { status: 422 },

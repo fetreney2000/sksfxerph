@@ -72,7 +72,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
     gate.db.rpc("school_week_stats", {
       p_school: schoolId,
       p_session: session,
-      p_week: currentWeek(new Date(), anchors),
+      p_week: currentWeek(new Date(), anchors, session),
     }),
   ]);
 

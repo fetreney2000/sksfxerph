@@ -13,6 +13,8 @@
  * remote being reachable (backend §2.2 - a paused free project would otherwise
  * be a Monday-morning outage for the whole school).
  */
+import { currentSession, DEFAULT_SESSION } from "@/lib/session";
+
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
@@ -72,7 +74,7 @@ export const SCHOOL = {
 } as const;
 
 /** School session + week - single source of truth for the whole UI. */
-export const SESSION = "2026/2027";
+export const SESSION = DEFAULT_SESSION;
 
 /**
  * The account local mode's demo plans are filed under - `gpk`, the demo GPK
@@ -87,12 +89,16 @@ export const DEMO_OWNER_ID = "00000000-0000-4000-8000-000000000001";
 /**
  * ── School calendar ────────────────────────────────────────────────────────
  *
- * Term 1 of the 2026/2027 session starts **Monday 16 March 2026**; weeks run
- * Monday→Friday.
+ * Weeks run Monday→Friday and restart at week 1 in every school session. The
+ * 2026/2027 session starts **Monday 16 March 2026**; from 2027/2028 onward the
+ * session starts on the first Monday of January of its first year (Monday
+ * 4 January 2027 for 2027/2028). Without a per-session reset, dates in
+ * 2027/2028 were week 43+ on the 2026 grid and could be rejected whenever the
+ * administrator tried to declare them as an early week.
  *
- * `TERM_START` is the *fallback* - what the app says when the school has not
- * told it otherwise, which is every case in local mode and the default on a
- * fresh deployment. An administrator may declare the truth instead by writing
+ * This automatic term start is the *fallback* - what the app says when the
+ * school has not told it otherwise, which is every case in local mode and the
+ * default on a fresh deployment. An administrator may declare the truth instead by writing
  * `academic_calendar` rows (db/schema.sql:381) from the Kalendar minggu tab,
  * and the functions below read them from `setCalendarAnchors()`.
  *
@@ -132,9 +138,34 @@ const MYT_OFFSET = 8 * 3_600_000; // Asia/Kuala_Lumpur is UTC+8 with no DST
  */
 const TERM_START = Date.UTC(2026, 2, 16); // Monday 16 March 2026 (token)
 
+/**
+ * Monday a session's automatic grid starts on.
+ *
+ * A session string is `YYYY/YYYY`; its first year is the calendar year the
+ * school year begins. The 2026/2027 session starts on 16 March 2026; later
+ * sessions start on the first Monday of January (4 January 2027 for 2027/2028).
+ * That keeps 2026/2027 byte-identical while giving every later session week
+ * numbers 1–52 instead of counting on from 2026 forever.
+ */
+function sessionTermStart(session: string): number {
+  const year = /^(\d{4})\/\d{4}$/.exec(session)?.[1];
+  if (!year) return TERM_START;
+  const startYear = Number(year);
+  if (startYear <= 2026) {
+    const march16 = Date.UTC(startYear, 2, 16);
+    const dow = new Date(march16).getUTCDay(); // 0 = Sunday … 6 = Saturday
+    const daysSinceMonday = dow === 0 ? 6 : dow - 1;
+    return march16 - daysSinceMonday * DAY_MS;
+  }
+  const jan1 = Date.UTC(startYear, 0, 1);
+  const dow = new Date(jan1).getUTCDay(); // Monday = 1 … Sunday = 0
+  const daysUntilMonday = dow === 1 ? 0 : (8 - dow) % 7;
+  return jan1 + daysUntilMonday * DAY_MS;
+}
+
 /** Token for the Monday of a school week, by the automatic assignment. */
-function mondayToken(weekNo: number): number {
-  return TERM_START + (weekNo - 1) * 7 * DAY_MS;
+function mondayToken(weekNo: number, session: string): number {
+  return sessionTermStart(session) + (weekNo - 1) * 7 * DAY_MS;
 }
 
 /**
@@ -303,20 +334,25 @@ function tokenToIso(token: number): string {
 export const mytIso = (ms: number = Date.now()): string => tokenToIso(tokenFromInstant(ms));
 
 /** Token for the Monday of a school week, honouring any declared weeks. */
-function weekMondayToken(weekNo: number, anchors: readonly CalendarAnchor[]): number {
+function weekMondayToken(
+  weekNo: number,
+  anchors: readonly CalendarAnchor[],
+  session: string,
+): number {
   const hit = anchorForWeek(parseAnchors(anchors), weekNo);
   // Cascade backwards: the nearest declared week at or below this one owns it,
   // stepped forward by whole weeks. Before the first declaration, the grid.
   if (hit) return hit.startToken + (weekNo - hit.weekNo) * 7 * DAY_MS;
-  return mondayToken(weekNo);
+  return mondayToken(weekNo, session);
 }
 
 /** Monday of the given school week, as `yyyy-mm-dd`. */
 export function weekMondayIso(
   weekNo: number,
   anchors: readonly CalendarAnchor[] = SNAPSHOT,
+  session: string = currentSession(),
 ): string {
-  return tokenToIso(weekMondayToken(weekNo, anchors));
+  return tokenToIso(weekMondayToken(weekNo, anchors, session));
 }
 
 /**
@@ -327,11 +363,15 @@ export function weekMondayIso(
  * page and the week its numbers land in disagree. Same rule as `currentWeek`,
  * so a Sunday belongs to the week that starts the following Monday.
  */
-export function weekOfIso(iso: string, anchors: readonly CalendarAnchor[] = SNAPSHOT): number {
+export function weekOfIso(
+  iso: string,
+  anchors: readonly CalendarAnchor[] = SNAPSHOT,
+  session: string = currentSession(),
+): number {
   const token = tokenOfIso(iso);
   return Number.isFinite(token)
-    ? currentWeek(new Date(token), anchors)
-    : currentWeek(undefined, anchors);
+    ? currentWeek(new Date(token), anchors, session)
+    : currentWeek(undefined, anchors, session);
 }
 
 /**
@@ -350,8 +390,9 @@ export function weekOfIso(iso: string, anchors: readonly CalendarAnchor[] = SNAP
 export function weekExists(
   weekNo: number,
   anchors: readonly CalendarAnchor[] = SNAPSHOT,
+  session: string = currentSession(),
 ): boolean {
-  return weekOfIso(weekMondayIso(weekNo, anchors), anchors) === weekNo;
+  return weekOfIso(weekMondayIso(weekNo, anchors, session), anchors, session) === weekNo;
 }
 
 /**
@@ -368,6 +409,7 @@ export function weekExists(
 export function currentWeek(
   anchor: Date = new Date(),
   anchors: readonly CalendarAnchor[] = SNAPSHOT,
+  session: string = currentSession(),
 ): number {
   const instant = tokenFromInstant(anchor.getTime());
   const dow = tokenDow(instant);
@@ -383,7 +425,7 @@ export function currentWeek(
     return Math.max(1, hit.weekNo + weeks);
   }
 
-  const elapsed = Math.round((monday - TERM_START) / DAY_MS);
+  const elapsed = Math.round((monday - sessionTermStart(session)) / DAY_MS);
   return Math.max(1, Math.floor(elapsed / 7) + 1);
 }
 
@@ -402,7 +444,8 @@ export function currentWeek(
 export function weekDeadline(
   weekNo: number,
   anchors: readonly CalendarAnchor[] = SNAPSHOT,
+  session: string = currentSession(),
 ): Date {
-  const friday = weekMondayToken(weekNo, anchors) + 4 * DAY_MS;
+  const friday = weekMondayToken(weekNo, anchors, session) + 4 * DAY_MS;
   return new Date(friday + MYT_OFFSET);
 }

@@ -35,7 +35,7 @@ export async function GET(request: NextRequest): Promise<NextResponse> {
   const session = await resolveSession(gate.user.id);
   // The school's own numbering, not the term-start grid: the card this feeds
   // sits on a dashboard already showing the declared week.
-  const week = currentWeek(new Date(), await loadCalendarAnchors(schoolId));
+  const week = currentWeek(new Date(), await loadCalendarAnchors(schoolId), session);
   // The range the page's filter chose. Defaults to the last six weeks, which
   // is what the chart drew before the filter existed.
   const range = parseRange(request, week, { first: week - 5, last: week });
