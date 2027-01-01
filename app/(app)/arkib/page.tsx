@@ -191,7 +191,7 @@ export default function ArkibPage() {
    */
   async function resubmitReturned(doc: RphDocument) {
     if (submitting || doc.status !== "returned") return;
-    const missing = missingRequirements(doc.payload);
+    const missing = missingRequirements(doc.payload, doc.subjectCode, doc.subjectName);
     if (missing.length > 0) {
       setSubmitStatus(
         `${doc.subjectName} · ${doc.planDate} belum lengkap: ${missing.join(", ")}.`,
@@ -257,7 +257,10 @@ export default function ArkibPage() {
     // leaving the rest behind is how a teacher comes to believe the whole week
     // was handed in. Nothing is written until every plan can go.
     const incomplete = plans
-      .map((doc) => ({ doc, missing: missingRequirements(doc.payload) }))
+      .map((doc) => ({
+        doc,
+        missing: missingRequirements(doc.payload, doc.subjectCode, doc.subjectName),
+      }))
       .filter((entry) => entry.missing.length > 0);
     if (incomplete.length > 0) {
       const detail = incomplete
@@ -318,7 +321,10 @@ export default function ArkibPage() {
   /** Plans that would block a whole-week submission, with what each one lacks. */
   const incompleteForSubmit =
     submitWeek?.plans
-      .map((doc) => ({ doc, missing: missingRequirements(doc.payload) }))
+      .map((doc) => ({
+        doc,
+        missing: missingRequirements(doc.payload, doc.subjectCode, doc.subjectName),
+      }))
       .filter((entry) => entry.missing.length > 0) ?? [];
 
   // Search across everything a teacher would remember a plan by: the class,

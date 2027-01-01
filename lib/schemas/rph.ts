@@ -87,6 +87,28 @@ export const temaLengkap = (p: RphPayload): string =>
     .filter(Boolean)
     .join(" / ");
 
+/* ── Subjects that do not use DSKP ─────────────────────────────────────── */
+
+/**
+ * Bimbingan Dan Kaunseling is a school subject without DSKP standards, so the
+ * whole DSKP section (Standard Kandungan, Standard Pembelajaran, Objektif and
+ * Kriteria Kejayaan) is disabled and treated as complete for that subject.
+ *
+ * The database uses the same subject code in `rph_completeness()`; the name
+ * check keeps the rule working if a subject was seeded without the standard
+ * code. Code is checked first because an administrator may rename a subject.
+ */
+export const DSKP_EXEMPT_SUBJECT_CODE = "BKAUNSELING";
+
+export function isDskpExemptSubject(
+  subjectCode?: string | null,
+  subjectName?: string | null,
+): boolean {
+  if ((subjectCode ?? "").trim().toUpperCase() === DSKP_EXEMPT_SUBJECT_CODE) return true;
+  const name = (subjectName ?? "").trim().replace(/\s+/g, " ").toLowerCase();
+  return name === "bimbingan dan kaunseling";
+}
+
 /* ── KPM completeness rules ─────────────────────────────────────────────── */
 
 /**
@@ -104,16 +126,24 @@ export const temaLengkap = (p: RphPayload): string =>
  *   3. at least one Aktiviti PdPC
  *   4. Refleksi
  */
-export function completeness(payload: RphPayload): 0 | 25 | 50 | 75 | 100 {
+export function completeness(
+  payload: RphPayload,
+  subjectCode?: string | null,
+  subjectName?: string | null,
+): 0 | 25 | 50 | 75 | 100 {
   let score = 0;
 
   const nonEmpty = (s: string | undefined) => s !== undefined && s.trim() !== "";
+  const dskpExempt = isDskpExemptSubject(subjectCode, subjectName);
 
-  if (nonEmpty(payload.standard_kandungan) && nonEmpty(payload.standard_pembelajaran)) {
+  if (
+    dskpExempt ||
+    (nonEmpty(payload.standard_kandungan) && nonEmpty(payload.standard_pembelajaran))
+  ) {
     score += 25;
   }
 
-  if (nonEmpty(payload.objektif) && nonEmpty(payload.kriteria_kejayaan)) {
+  if (dskpExempt || (nonEmpty(payload.objektif) && nonEmpty(payload.kriteria_kejayaan))) {
     score += 25;
   }
 
@@ -136,22 +166,32 @@ export function completeness(payload: RphPayload): 0 | 25 | 50 | 75 | 100 {
  * sheet prints. The field used to be rendered in PdPc, so bahagian 3 read as
  * unfinished when the form was already satisfied by it.
  */
-export function stepStatus(payload: RphPayload) {
+export function stepStatus(
+  payload: RphPayload,
+  subjectCode?: string | null,
+  subjectName?: string | null,
+) {
   const ne = (s: string) => s.trim() !== "";
+  const dskpExempt = isDskpExemptSubject(subjectCode, subjectName);
   return {
-    profil: ne(payload.standard_kandungan) && ne(payload.standard_pembelajaran),
+    profil: dskpExempt || (ne(payload.standard_kandungan) && ne(payload.standard_pembelajaran)),
     dskp:
-      ne(payload.standard_kandungan) &&
-      ne(payload.standard_pembelajaran) &&
-      ne(payload.objektif) &&
-      ne(payload.kriteria_kejayaan),
+      dskpExempt ||
+      (ne(payload.standard_kandungan) &&
+        ne(payload.standard_pembelajaran) &&
+        ne(payload.objektif) &&
+        ne(payload.kriteria_kejayaan)),
     pdpc: payload.aktiviti.some((a) => ne(a.nama)),
     refleksi: ne(payload.refleksi),
   } as const;
 }
 
 /** The printed form needs all four sections before a clean submit. */
-export const isComplete = (p: RphPayload) => completeness(p) === 100;
+export const isComplete = (
+  p: RphPayload,
+  subjectCode?: string | null,
+  subjectName?: string | null,
+) => completeness(p, subjectCode, subjectName) === 100;
 
 /* ── The activity list as text ──────────────────────────────────────────── */
 

@@ -138,20 +138,33 @@ end $$;
 -- same fixtures through both so the editor's meter and `submit_rph`'s gate can
 -- never disagree.
 -- returns 0..100 → drives the editor progress meter and the submit gate
-create or replace function erph.rph_completeness(p_payload jsonb)
-returns smallint language plpgsql immutable as $$
+create or replace function erph.rph_completeness(p_payload jsonb,
+                                                  p_subject_code text default '')
+returns smallint language plpgsql stable as $$
 declare
   v int := 0;
   v_act jsonb := coalesce(p_payload->'aktiviti', '[]'::jsonb);
+  v_dskp_exempt boolean;
 begin
+  select upper(coalesce(p_subject_code, '')) = 'BKAUNSELING'
+      or exists (
+           select 1 from erph.subject s
+            where s.code = p_subject_code
+              and lower(regexp_replace(btrim(s.nama), '\s+', ' ', 'g'))
+                  = 'bimbingan dan kaunseling'
+         )
+    into v_dskp_exempt;
+
   -- 1. Standard Kandungan + Standard Pembelajaran
-  if nullif(trim(coalesce(p_payload->>'standard_kandungan','')), '') is not null
-     and nullif(trim(coalesce(p_payload->>'standard_pembelajaran','')), '') is not null
+  if v_dskp_exempt
+     or (nullif(trim(coalesce(p_payload->>'standard_kandungan','')), '') is not null
+         and nullif(trim(coalesce(p_payload->>'standard_pembelajaran','')), '') is not null)
   then v := v + 25; end if;
 
   -- 2. Objektif + Kriteria Kejayaan
-  if nullif(trim(coalesce(p_payload->>'objektif','')), '') is not null
-     and nullif(trim(coalesce(p_payload->>'kriteria_kejayaan','')), '') is not null
+  if v_dskp_exempt
+     or (nullif(trim(coalesce(p_payload->>'objektif','')), '') is not null
+         and nullif(trim(coalesce(p_payload->>'kriteria_kejayaan','')), '') is not null)
   then v := v + 25; end if;
 
   -- 3. at least one Aktiviti PdPC carrying a name. `exists` over the array
@@ -175,19 +188,37 @@ end $$;
 -- that number does not say *which* sections were missing from an approved
 -- plan. This does, and it is the record Lampiran 7 is read against.
 create or replace function erph.review_checklist(p_payload jsonb, p_stage text,
-                                                  p_completeness smallint)
-returns jsonb language sql immutable as $$
-  select jsonb_build_object(
+                                                  p_completeness smallint,
+                                                  p_subject_code text default '')
+returns jsonb language plpgsql stable as $$
+declare
+  v_dskp_exempt boolean;
+begin
+  select upper(coalesce(p_subject_code, '')) = 'BKAUNSELING'
+      or exists (
+           select 1 from erph.subject s
+            where s.code = p_subject_code
+              and lower(regexp_replace(btrim(s.nama), '\s+', ' ', 'g'))
+                  = 'bimbingan dan kaunseling'
+         )
+    into v_dskp_exempt;
+
+  return jsonb_build_object(
     'stage', p_stage,
     'completeness', p_completeness,
+    'dskp_exempt', v_dskp_exempt,
     'standard_kandungan',
-      nullif(trim(coalesce(p_payload->>'standard_kandungan','')), '') is not null,
+      v_dskp_exempt
+      or nullif(trim(coalesce(p_payload->>'standard_kandungan','')), '') is not null,
     'standard_pembelajaran',
-      nullif(trim(coalesce(p_payload->>'standard_pembelajaran','')), '') is not null,
+      v_dskp_exempt
+      or nullif(trim(coalesce(p_payload->>'standard_pembelajaran','')), '') is not null,
     'objektif',
-      nullif(trim(coalesce(p_payload->>'objektif','')), '') is not null,
+      v_dskp_exempt
+      or nullif(trim(coalesce(p_payload->>'objektif','')), '') is not null,
     'kriteria_kejayaan',
-      nullif(trim(coalesce(p_payload->>'kriteria_kejayaan','')), '') is not null,
+      v_dskp_exempt
+      or nullif(trim(coalesce(p_payload->>'kriteria_kejayaan','')), '') is not null,
     'aktiviti',
       (jsonb_typeof(coalesce(p_payload->'aktiviti', '[]'::jsonb)) = 'array'
        and exists (
@@ -196,7 +227,7 @@ returns jsonb language sql immutable as $$
     'refleksi',
       nullif(trim(coalesce(p_payload->>'refleksi','')), '') is not null
   );
-$$;
+end $$;
 
 -- ── 3b · WHO IS ACTING ──────────────────────────────────────────────────────
 -- Single source of identity. Replaces `auth.uid()` because Supabase Auth
@@ -1288,7 +1319,7 @@ begin
     raise exception 'RPH sudah dihantar untuk semakan';
   end if;
 
-  v_pct := erph.rph_completeness(v_doc.payload);
+  v_pct := erph.rph_completeness(v_doc.payload, v_doc.subject_code);
 
   -- The school's own rule, read rather than assumed.
   --
@@ -1408,7 +1439,7 @@ begin
         v_doc.plan_date, v_doc.subject_code;
     end if;
 
-    v_pct := erph.rph_completeness(v_doc.payload);
+    v_pct := erph.rph_completeness(v_doc.payload, v_doc.subject_code);
     select coalesce(
              (select require_complete from erph.school_setting
                where school_id = v_doc.school_id),
@@ -1433,7 +1464,7 @@ begin
      where id = any(v_ids)
      order by plan_date, id
   loop
-    v_pct := erph.rph_completeness(v_doc.payload);
+    v_pct := erph.rph_completeness(v_doc.payload, v_doc.subject_code);
     v_label := erph.plan_label(v_doc.class_ids, v_doc.subject_code, v_doc.plan_date);
     insert into erph.rph_revision (document_id, version, payload, completeness,
                                    actor_id, reason)
@@ -1547,7 +1578,7 @@ begin
   -- submission. A school that has turned the requirement off may still approve
   -- an incomplete plan - that is its own policy, set by the administrator who
   -- answers for it.
-  v_pct := erph.rph_completeness(v_doc.payload);
+  v_pct := erph.rph_completeness(v_doc.payload, v_doc.subject_code);
   select coalesce(
            (select require_complete from erph.school_setting
              where school_id = v_doc.school_id),
@@ -1559,7 +1590,7 @@ begin
 
   insert into erph.rph_review (document_id, document_version, reviewer_id, grade, comment, checklist)
   values (v_doc.id, v_doc.version, erph.actor(), 1, trim(p_comment),
-          erph.review_checklist(v_doc.payload, 'sahkan', v_pct));
+          erph.review_checklist(v_doc.payload, 'sahkan', v_pct, v_doc.subject_code));
 
   update erph.rph_document
      set status = 'approved'::erph.rph_status,
@@ -1595,7 +1626,7 @@ begin
   select * into v_doc from erph.rph_document
    where id = p_document and deleted_at is null for update;
   if not found then raise exception 'RPH tidak dijumpai'; end if;
-  v_pct := erph.rph_completeness(v_doc.payload);
+  v_pct := erph.rph_completeness(v_doc.payload, v_doc.subject_code);
   v_label := erph.plan_label(v_doc.class_ids, v_doc.subject_code, v_doc.plan_date);
   v_body := v_label || E'\n' || trim(p_comment);
 
@@ -1623,7 +1654,7 @@ begin
 
   insert into erph.rph_review (document_id, document_version, reviewer_id, grade, comment, checklist)
   values (v_doc.id, v_doc.version, erph.actor(), 0, trim(p_comment),
-          erph.review_checklist(v_doc.payload, 'hantar_balik', v_pct));
+          erph.review_checklist(v_doc.payload, 'hantar_balik', v_pct, v_doc.subject_code));
 
   update erph.rph_document
      set status = 'returned'::erph.rph_status,
@@ -1732,13 +1763,13 @@ begin
     raise exception 'Hanya RPH yang telah disahkan boleh dibuka semula';
   end if;
 
-  v_pct := erph.rph_completeness(v_doc.payload);
+  v_pct := erph.rph_completeness(v_doc.payload, v_doc.subject_code);
   v_label := erph.plan_label(v_doc.class_ids, v_doc.subject_code, v_doc.plan_date);
 
   insert into erph.rph_review (document_id, document_version, reviewer_id, grade,
                                comment, checklist)
   values (v_doc.id, v_doc.version, erph.actor(), 0, v_reason,
-          erph.review_checklist(v_doc.payload, 'batal_sahkan', v_pct));
+          erph.review_checklist(v_doc.payload, 'batal_sahkan', v_pct, v_doc.subject_code));
 
   update erph.rph_document
      set status = 'returned'::erph.rph_status,
@@ -1799,7 +1830,7 @@ begin
     begin
       v_op_id := (v_op->>'op_id')::uuid;
       v_id    := coalesce((v_op->>'id')::uuid, gen_random_uuid());
-      v_pct    := erph.rph_completeness(v_op->'payload');
+      v_pct    := erph.rph_completeness(v_op->'payload', v_op->>'subject_code');
       v_client_ts := coalesce((v_op->>'client_updated_at')::timestamptz, now());
 
       -- 1) idempotency: replayed ops are no-ops

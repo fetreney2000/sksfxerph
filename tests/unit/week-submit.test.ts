@@ -41,4 +41,18 @@ describe("bulk submission requirements", () => {
     expect(missingRequirements(emptyPayload()).length).toBeGreaterThan(0);
     expect(completeness(emptyPayload())).toBeLessThan(100);
   });
+
+  it("does not require DSKP fields for Bimbingan Dan Kaunseling", () => {
+    const bk = {
+      ...emptyPayload(),
+      aktiviti: [{ nama: "Sesi kaunseling", sub: false }],
+      refleksi: "Refleksi",
+    };
+    expect(missingRequirements(bk, "BKAUNSELING")).toEqual([]);
+    expect(missingRequirements(bk, undefined, "Bimbingan Dan Kaunseling")).toEqual([]);
+    expect(missingRequirements(bk, "MATEMATIK")).toContain(
+      "Standard Kandungan dan Standard Pembelajaran",
+    );
+    expect(missingRequirements(bk, "MATEMATIK")).toContain("Objektif dan Kriteria Kejayaan");
+  });
 });

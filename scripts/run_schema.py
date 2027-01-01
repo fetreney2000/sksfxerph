@@ -405,7 +405,8 @@ def main() -> int:
         print(f"  [FAIL] insert chain: {str(e).splitlines()[0][:160]}")
         errors += 1
 
-    # completeness: an empty payload must score 0, a full one 100
+    # completeness: an empty payload must score 0, a full one 100,
+    # and Bimbingan Dan Kaunseling needs no DSKP fields
     try:
         empty = r.one("select erph.rph_completeness('{}'::jsonb)")[0]
         full = r.one(
@@ -415,8 +416,16 @@ def main() -> int:
                  'aktiviti', jsonb_build_array(jsonb_build_object('nama','a')),
                  'refleksi','r'))"""
         )[0]
-        ok = empty == 0 and full == 100
-        print(f"  [{'OK ' if ok else 'FAIL'}] rph_completeness 0 -> 100 (got {empty} -> {full})")
+        bk = r.one(
+            """select erph.rph_completeness(jsonb_build_object(
+                 'aktiviti', jsonb_build_array(jsonb_build_object('nama','a')),
+                 'refleksi','r'), 'BKAUNSELING')"""
+        )[0]
+        ok = empty == 0 and full == 100 and bk == 100
+        print(
+            f"  [{'OK ' if ok else 'FAIL'}] rph_completeness 0 -> 100, BK no-DSKP 100 "
+            f"(got {empty} -> {full}, {bk})"
+        )
         errors += 0 if ok else 1
     except Exception as e:  # noqa: BLE001
         print(f"  [FAIL] rph_completeness: {str(e).splitlines()[0][:160]}")

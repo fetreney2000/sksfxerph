@@ -121,6 +121,34 @@ describe("completeness - four 25-point checks", () => {
   });
 });
 
+describe("Bimbingan Dan Kaunseling - no DSKP section", () => {
+  const NO_DSKP = payload({
+    aktiviti: [{ nama: "Sesi kaunseling individu" }],
+    refleksi: "Murid lebih terbuka.",
+  });
+
+  it("treats both DSKP checkpoints as complete for BKAUNSELING", () => {
+    expect(completeness(NO_DSKP)).toBe(50);
+    expect(completeness(NO_DSKP, "BKAUNSELING")).toBe(100);
+    expect(isComplete(NO_DSKP, "BKAUNSELING")).toBe(true);
+    expect(stepStatus(NO_DSKP, "BKAUNSELING")).toEqual({
+      profil: true,
+      dskp: true,
+      pdpc: true,
+      refleksi: true,
+    });
+  });
+
+  it("also recognises the subject by its display name", () => {
+    expect(completeness(NO_DSKP, undefined, "Bimbingan Dan Kaunseling")).toBe(100);
+  });
+
+  it("does not exempt other subjects", () => {
+    expect(completeness(NO_DSKP, "MATEMATIK")).toBe(50);
+    expect(stepStatus(NO_DSKP, "MATEMATIK").dskp).toBe(false);
+  });
+});
+
 describe("stepStatus - drives the stepper and the reviewer checklist", () => {
   it("reports every section complete for a finished plan", () => {
     expect(stepStatus(payload(FULL))).toEqual({

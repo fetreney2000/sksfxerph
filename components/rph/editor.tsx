@@ -46,6 +46,7 @@ import {
   aktivitiToText,
   completeness,
   emptyPayload,
+  isDskpExemptSubject,
   normalisePayload,
   type RphPayload,
   stepStatus,
@@ -166,26 +167,33 @@ interface Note {
   blocking: boolean;
 }
 
-function notes(payload: RphPayload): Note[] {
+function notes(payload: RphPayload, dskpExempt = false): Note[] {
   const has = (s?: string) => !!s?.trim();
   const out: Note[] = [];
   const add = (n: Note) => {
     out.push(n);
   };
 
-  if (!has(payload.standard_kandungan))
-    add({ section: 1, field: "f-188949", text: ms.editor.missing.sk, blocking: true });
-  if (!has(payload.standard_pembelajaran))
-    add({ section: 1, field: "f-907255", text: ms.editor.missing.sp, blocking: true });
-  if (!has(payload.objektif))
-    add({ section: 1, field: "f-675227", text: ms.editor.missing.objektif, blocking: true });
+  if (!dskpExempt) {
+    if (!has(payload.standard_kandungan))
+      add({ section: 1, field: "f-188949", text: ms.editor.missing.sk, blocking: true });
+    if (!has(payload.standard_pembelajaran))
+      add({ section: 1, field: "f-907255", text: ms.editor.missing.sp, blocking: true });
+    if (!has(payload.objektif))
+      add({ section: 1, field: "f-675227", text: ms.editor.missing.objektif, blocking: true });
+    // Bahagian 2 with objektif, matching the printed form - not bahagian 3.
+    if (!has(payload.kriteria_kejayaan))
+      add({
+        section: 1,
+        field: "f-kriteria",
+        text: ms.editor.missing.kriteria,
+        blocking: true,
+      });
+  }
   // An activity list whose first entry is a blank separator is not an empty
   // list - asking for "at least one" is not the same as asking for "the first".
   if (!payload.aktiviti.some((a) => has(a.nama)))
     add({ section: 2, text: ms.editor.missing.noAktiviti, blocking: true });
-  // Bahagian 2 with objektif, matching the printed form - not bahagian 3.
-  if (!has(payload.kriteria_kejayaan))
-    add({ section: 1, field: "f-kriteria", text: ms.editor.missing.kriteria, blocking: true });
   if (!has(payload.refleksi))
     add({ section: 3, field: "f-270580", text: ms.editor.missing.refleksi, blocking: true });
 
@@ -249,7 +257,11 @@ async function loadSeed(copyId?: string, reuse?: boolean): Promise<SeedSource | 
       // The newest *written* plan from last week - an untouched blank from a
       // previous "RPH baharu" would seed this one with nothing at all.
       const source = docs
-        .filter((d) => d.weekNo === currentWeek() - 1 && completeness(d.payload) > 0)
+        .filter(
+          (d) =>
+            d.weekNo === currentWeek() - 1 &&
+            completeness(d.payload, d.subjectCode, d.subjectName) > 0,
+        )
         .sort((a, b) => (a.planDate < b.planDate ? 1 : -1))[0];
       if (!source) return null;
       return {
@@ -941,7 +953,7 @@ export function RphEditor({ docId }: { docId?: string }) {
     } catch {
       // corrupt or unavailable storage - fall through to the default
     }
-    const f = stepStatus(live.payload ?? emptyPayload());
+    const f = stepStatus(live.payload ?? emptyPayload(), live.subjectCode, live.subjectName);
     const flags = [f.profil, f.dskp, f.pdpc, f.refleksi];
     const i = flags.findIndex((done) => !done);
     const start = i === -1 ? 0 : i;
@@ -1079,12 +1091,13 @@ export function RphEditor({ docId }: { docId?: string }) {
     );
   }
 
-  const score = completeness(payload);
-  const flags = stepStatus(payload);
+  const dskpExempt = isDskpExemptSubject(live.subjectCode, live.subjectName);
+  const score = completeness(payload, live.subjectCode, live.subjectName);
+  const flags = stepStatus(payload, live.subjectCode, live.subjectName);
   const stepDone = [flags.profil, flags.dskp, flags.pdpc, flags.refleksi];
   const doneCount = stepDone.filter(Boolean).length;
 
-  const allNotes = notes(payload);
+  const allNotes = notes(payload, dskpExempt);
   const ready = allNotes.every((n) => !n.blocking);
 
   /**
@@ -1313,6 +1326,7 @@ export function RphEditor({ docId }: { docId?: string }) {
                     Empat bahagian wajib mengikut borang RPH sekolah: (1) Standard Kandungan +
                     Standard Pembelajaran, (2) objektif + Kriteria Kejayaan, (3)
                     sekurang-kurangnya satu Aktiviti PdPC, (4) refleksi. Setiap bahagian = 25%.
+                    Bimbingan Dan Kaunseling tidak memerlukan DSKP.
                   </HelpHint>
                   <span className="ml-auto">
                     <Badge variant={ready ? "success" : "warning"}>
@@ -1370,7 +1384,7 @@ export function RphEditor({ docId }: { docId?: string }) {
               open={open.has(i)}
               onToggle={() => toggleSection(i)}
               scrollMarginTop={topInset + 56}
-              disabled={locked}
+              disabled={locked || (i === 1 && dskpExempt)}
             >
               {i === 0 && (
                 <StepProfil
@@ -1380,7 +1394,14 @@ export function RphEditor({ docId }: { docId?: string }) {
                   onPayload={updatePayload}
                 />
               )}
-              {i === 1 && <StepDskp payload={payload} onPatch={updatePayload} />}
+              {i === 1 && (
+                <StepDskp
+                  payload={payload}
+                  onPatch={updatePayload}
+                  disabled={locked || dskpExempt}
+                  exempt={dskpExempt}
+                />
+              )}
               {i === 2 && <StepPdPc payload={payload} onPatch={updatePayload} />}
               {i === 3 && <StepRefleksi payload={payload} onPatch={updatePayload} />}
             </SectionCard>
@@ -1919,37 +1940,48 @@ function StepProfil({
 function StepDskp({
   payload,
   onPatch,
+  disabled = false,
+  exempt = false,
 }: {
   payload: RphPayload;
   onPatch: (p: Partial<RphPayload>) => void;
+  disabled?: boolean;
+  exempt?: boolean;
 }) {
   return (
     <div className="grid gap-4 md:grid-cols-2">
+      {exempt && (
+        <p className="rounded-[10px] border border-info-line bg-info-soft px-3 py-2 text-[12.5px] leading-[1.55] text-info-ink md:col-span-2">
+          Bahagian DSKP tidak diperlukan untuk mata pelajaran Bimbingan Dan Kaunseling.
+        </p>
+      )}
       {/* The two standards together - they are the pair KSSR codes, and they
           read as one thing. */}
       <div>
-        <Label required htmlFor="f-188949">
+        <Label required={!exempt} htmlFor="f-188949">
           {ms.editor.standardKandungan}
         </Label>
         <Input
           id="f-188949"
           value={payload.standard_kandungan}
+          disabled={disabled}
           onChange={(e) => onPatch({ standard_kandungan: e.target.value })}
         />
-        {payload.standard_kandungan.trim() === "" && (
+        {!exempt && payload.standard_kandungan.trim() === "" && (
           <FieldError>Standard Kandungan diperlukan sebelum dihantar.</FieldError>
         )}
 
         <div className="mt-3.5">
-          <Label required htmlFor="f-907255">
+          <Label required={!exempt} htmlFor="f-907255">
             {ms.editor.standardPembelajaran}
           </Label>
           <Input
             id="f-907255"
             value={payload.standard_pembelajaran}
+            disabled={disabled}
             onChange={(e) => onPatch({ standard_pembelajaran: e.target.value })}
           />
-          {payload.standard_pembelajaran.trim() === "" && (
+          {!exempt && payload.standard_pembelajaran.trim() === "" && (
             <FieldError>Standard Pembelajaran diperlukan sebelum dihantar.</FieldError>
           )}
         </div>
@@ -1960,28 +1992,30 @@ function StepDskp({
           the other in the right-hand column while Standard Kandungan sat alone
           on the left, which left a card-high hole beside it. */}
       <div>
-        <Label required htmlFor="f-675227">
+        <Label required={!exempt} htmlFor="f-675227">
           {ms.editor.objective}
         </Label>
         <Textarea
           id="f-675227"
           value={payload.objektif}
+          disabled={disabled}
           onChange={(e) => onPatch({ objektif: e.target.value })}
         />
-        {payload.objektif.trim() === "" && (
+        {!exempt && payload.objektif.trim() === "" && (
           <FieldError>Objektif diperlukan sebelum dihantar.</FieldError>
         )}
 
         <div className="mt-3.5">
-          <Label required htmlFor="f-kriteria">
+          <Label required={!exempt} htmlFor="f-kriteria">
             {ms.editor.successCriteria}
           </Label>
           <Textarea
             id="f-kriteria"
             value={payload.kriteria_kejayaan}
+            disabled={disabled}
             onChange={(e) => onPatch({ kriteria_kejayaan: e.target.value })}
           />
-          {payload.kriteria_kejayaan.trim() === "" && (
+          {!exempt && payload.kriteria_kejayaan.trim() === "" && (
             <FieldError>Kriteria Kejayaan diperlukan sebelum dihantar.</FieldError>
           )}
         </div>
