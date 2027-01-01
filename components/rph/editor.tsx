@@ -359,8 +359,8 @@ export function RphEditor({ docId }: { docId?: string }) {
    */
   const locked = persisted?.status === "submitted" || persisted?.status === "approved";
 
-  const { items: classes } = useSchoolClasses();
-  const { items: subjects } = useSchoolSubjects();
+  const { items: classes, loading: classesLoading } = useSchoolClasses();
+  const { items: subjects, loading: subjectsLoading } = useSchoolSubjects();
 
   /**
    * A document that exists only in React state - no id in the URL, no row in
@@ -1036,8 +1036,40 @@ export function RphEditor({ docId }: { docId?: string }) {
 
   // An unsaved plan cannot be built until the class list has arrived: the
   // document carries real ids in `class_ids`, and a placeholder would produce
-  // something that looks saved and is rejected on submit.
+  // something that looks saved and is rejected on submit. An empty list for the
+  // running session is not "still loading" - it is a setup gap the person needs
+  // to be told about rather than left staring at "Menyiapkan penyunting."
   if (!live) {
+    if (!classesLoading && classes.length === 0) {
+      return (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <p className="text-[13px] font-semibold text-ink-2">
+              Tiada kelas untuk sesi {session} lagi.
+            </p>
+            <p className="mx-auto mt-1.5 max-w-[420px] text-[12.5px] leading-[1.6] text-ink-4">
+              Minta pentadbir menambah kelas untuk sesi ini dalam Urus eRPH → Kelas. Penyunting
+              perlu sekurang-kurangnya satu kelas aktif sebelum RPH baharu boleh ditulis.
+            </p>
+          </CardContent>
+        </Card>
+      );
+    }
+    if (!subjectsLoading && subjects.length === 0) {
+      return (
+        <Card>
+          <CardContent className="py-12 text-center">
+            <p className="text-[13px] font-semibold text-ink-2">
+              Tiada mata pelajaran aktif lagi.
+            </p>
+            <p className="mx-auto mt-1.5 max-w-[420px] text-[12.5px] leading-[1.6] text-ink-4">
+              Minta pentadbir menambah atau mengaktifkan mata pelajaran dalam Urus eRPH → Mata
+              pelajaran.
+            </p>
+          </CardContent>
+        </Card>
+      );
+    }
     return (
       <Card>
         <CardContent className="py-12 text-center text-ink-4">

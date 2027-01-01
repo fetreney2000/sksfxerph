@@ -3,8 +3,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { Archive, ArchiveRestore, LayoutGrid, Pencil, Plus } from "lucide-react";
 import * as React from "react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogBody,
@@ -16,8 +18,16 @@ import {
 } from "@/components/ui/dialog";
 import { FieldError, Input, Label } from "@/components/ui/field";
 import { byName, RecordCard } from "@/components/ui/record-card";
-import { type ClassRow, createClass, listAdminClasses, setClass } from "@/lib/client/admin";
+import {
+  type ClassRow,
+  carryClasses,
+  createClass,
+  getClassCarry,
+  listAdminClasses,
+  setClass,
+} from "@/lib/client/admin";
 import { useAdminSave } from "@/lib/hooks/use-admin-save";
+import { useSession } from "@/lib/hooks/use-session";
 
 /**
  * Tab 2 - classes.
@@ -39,9 +49,10 @@ import { useAdminSave } from "@/lib/hooks/use-admin-save";
  */
 export function ClassesTab() {
   const { busy, save } = useAdminSave();
+  const activeSession = useSession();
 
   const classes = useQuery({
-    queryKey: ["admin-classes"],
+    queryKey: ["admin-classes", activeSession],
     queryFn: listAdminClasses,
     retry: false,
   });
@@ -55,6 +66,39 @@ export function ClassesTab() {
   // grid of cards - the badge on each card already says which are archived.
   const items = [...(classes.data?.items ?? [])].sort(byName((c) => c.nama));
   const session = classes.data?.session ?? "";
+  const [carrying, setCarrying] = React.useState(false);
+
+  // A new session starts with no classes while the previous year's rows are
+  // still in the database. Offer them in one press while this session is empty.
+  const carryQuery = useQuery({
+    queryKey: ["admin-classes-carry", session],
+    queryFn: getClassCarry,
+    enabled: Boolean(session) && !classes.isLoading && items.length === 0,
+    retry: false,
+  });
+  const carry = carryQuery.data ?? null;
+
+  const carryForward = async () => {
+    if (!carry?.fromSession || carrying) return;
+    setCarrying(true);
+    try {
+      const res = await carryClasses(carry.fromSession);
+      const { copied, skipped, fromSession } = res;
+      toast.success(
+        copied > 0
+          ? `${copied} kelas sesi ${fromSession} disalin ke sesi ini${
+              skipped > 0 ? ` (${skipped} nama sudah wujud)` : ""
+            }.`
+          : "Tiada kelas baharu untuk disalin - semuanya sudah ada.",
+      );
+      void classes.refetch();
+      void carryQuery.refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Gagal menyalin kelas.");
+    } finally {
+      setCarrying(false);
+    }
+  };
 
   return (
     <>
@@ -82,9 +126,24 @@ export function ClassesTab() {
       {classes.isLoading ? (
         <p className="py-12 text-center text-[12.5px] text-ink-4">Memuatkan kelas…</p>
       ) : items.length === 0 ? (
-        <p className="py-12 text-center text-[12.5px] text-ink-4">
-          Tiada kelas untuk sesi ini lagi. Tambah kelas pertama untuk mula menulis RPH.
-        </p>
+        <>
+          {carry?.fromSession && carry.count > 0 && (
+            <Card className="mb-4 border-info-line bg-info-soft">
+              <CardContent className="flex flex-wrap items-center gap-3 py-3.5">
+                <p className="min-w-0 flex-1 text-[13px] leading-[1.5] text-info-ink">
+                  Sesi {carry.fromSession} mempunyai {carry.count} kelas aktif. Salin semuanya
+                  ke sesi {session} dalam satu tekan.
+                </p>
+                <Button size="sm" disabled={carrying} onClick={() => void carryForward()}>
+                  {carrying ? "Menyalin…" : "Salin kelas sesi lepas"}
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+          <p className="py-12 text-center text-[12.5px] text-ink-4">
+            Tiada kelas untuk sesi ini lagi. Tambah kelas pertama untuk mula menulis RPH.
+          </p>
+        </>
       ) : (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {items.map((c) => (

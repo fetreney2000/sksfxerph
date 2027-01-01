@@ -122,7 +122,9 @@ export function useReviewQueueData(stage: "submitted" | "forwarded" | null): {
     },
     // Local mode has no backend: don't issue a request we know returns 503,
     // it just logs a scary console error for something that is not a failure.
-    enabled: supabaseConfigured,
+    // A Guru Biasa's sidebar passes stage = null and must not ask at all: the
+    // 403 it rightly answers otherwise shows up as console noise on every page.
+    enabled: supabaseConfigured && stage !== null,
     retry: false,
     staleTime: 30_000,
     // A reviewer who leaves Semakan open must still see new work arrive.

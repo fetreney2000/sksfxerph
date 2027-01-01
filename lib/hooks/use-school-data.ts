@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { schoolCode, supabaseConfigured } from "@/lib/config";
 import { CLASSES, SUBJECTS } from "@/lib/demo/seed";
+import { useSession } from "@/lib/hooks/use-session";
 import type { SchoolClass, Subject } from "@/lib/types";
 
 /**
@@ -34,8 +35,11 @@ export interface SchoolData<T> {
 }
 
 export function useSchoolClasses(): SchoolData<SchoolClass> {
+  const session = useSession();
   const query = useQuery<{ items: SchoolClass[] }>({
-    queryKey: ["school-classes", schoolCode],
+    // Keyed on the session: classes are per-session, so rolling the year over
+    // must not keep serving the previous year's rows from cache.
+    queryKey: ["school-classes", schoolCode, session],
     queryFn: async () => {
       const res = await fetch("/api/classes", { credentials: "same-origin" });
       if (!res.ok) return { items: [] };
@@ -43,7 +47,9 @@ export function useSchoolClasses(): SchoolData<SchoolClass> {
     },
     enabled: supabaseConfigured,
     retry: false,
-    staleTime: 60_000,
+    // Always refreshed on mount: an administrator who adds the first class for
+    // a new session must see it in the editor without waiting out a cache TTL.
+    staleTime: 0,
   });
 
   if (!supabaseConfigured) return { items: CLASSES, loading: false };
@@ -51,8 +57,9 @@ export function useSchoolClasses(): SchoolData<SchoolClass> {
 }
 
 export function useSchoolSubjects(): SchoolData<Subject> {
+  const session = useSession();
   const query = useQuery<{ items: Subject[] }>({
-    queryKey: ["school-subjects", schoolCode],
+    queryKey: ["school-subjects", schoolCode, session],
     queryFn: async () => {
       const res = await fetch("/api/subjects", { credentials: "same-origin" });
       if (!res.ok) return { items: [] };
@@ -60,7 +67,7 @@ export function useSchoolSubjects(): SchoolData<Subject> {
     },
     enabled: supabaseConfigured,
     retry: false,
-    staleTime: 60_000,
+    staleTime: 0,
   });
 
   if (!supabaseConfigured) return { items: SUBJECTS, loading: false };

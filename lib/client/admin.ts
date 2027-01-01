@@ -139,6 +139,15 @@ export interface ClassRow {
 export const listAdminClasses = () =>
   request<{ items: ClassRow[]; session: string }>("/api/admin/classes");
 
+export const getClassCarry = () =>
+  request<{ fromSession: string | null; count: number }>("/api/admin/classes/carry-forward");
+
+export const carryClasses = (fromSession: string) =>
+  request<{ ok: boolean; fromSession: string; copied: number; skipped: number }>(
+    "/api/admin/classes/carry-forward",
+    json({ fromSession }),
+  );
+
 export const createClass = (body: { nama: string; tahun: number | null; session: string }) =>
   request<{ ok: boolean; id: string }>("/api/classes", json(body));
 
